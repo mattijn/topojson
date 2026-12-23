@@ -1,6 +1,7 @@
 import geojson
 import geopandas
 import geopandas.datasets
+import pytest
 from shapely import geometry, wkt
 
 from topojson.core.dedup import Dedup
@@ -49,16 +50,24 @@ def test_dedup_two_polygon_reversed_shared_arc():
     assert topo["bookkeeping_arcs"] == [[~2, 0], [1, 2]]
 
 
-def test_dedup_duplicate_polygon_no_junctions():
+@pytest.mark.parametrize(
+    ("other_ring", "first_ref"),
+    [
+        ([[0, 0], [0, 1], [1, 0], [0, 0]], ~0),  # reversed
+        ([[1, 0], [0, 1], [0, 0], [1, 0]], 0),  # rotated, same winding
+    ],
+)
+def test_dedup_duplicate_polygon_no_junctions(other_ring, first_ref):
     data = {
         "abca": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]},
-        "acba": {"type": "Polygon", "coordinates": [[[0, 0], [0, 1], [1, 0], [0, 0]]]},
+        "other": {"type": "Polygon", "coordinates": [other_ring]},
     }
     topo = Dedup(data).to_dict()
 
     assert len(topo["bookkeeping_duplicates"]) == 0
     assert topo["bookkeeping_shared_arcs"] == [0]
-    assert topo["bookkeeping_arcs"] == [[0], [0]]
+    # Without a winding override, each input keeps its original direction.
+    assert topo["bookkeeping_arcs"] == [[first_ref], [0]]
     assert topo["bookkeeping_geoms"] == [[0], [1]]
 
 
