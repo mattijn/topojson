@@ -5,7 +5,7 @@ import numpy as np
 from shapely import geometry
 from shapely.ops import linemerge
 
-from ..ops import asvoid, cart, lists_from_np_array, map_values
+from ..ops import asvoid, cart, is_ccw, lists_from_np_array, map_values
 from ..utils import serialize_as_svg
 from .cut import Cut
 
@@ -72,9 +72,10 @@ class Dedup(Cut):
             array_bk = np.array([])
         array_bk_sarcs = None
         array_bk_parts = array_bk
+        reversed_rings = []
         first_of_part = np.array([line[0] for line in data["linestrings"]])
         if len(data["bookkeeping_duplicates"]):
-            array_bk, array_bk_sarcs = self._deduplicate(
+            array_bk, array_bk_sarcs, reversed_rings = self._deduplicate(
                 data["bookkeeping_duplicates"], data["linestrings"], array_bk
             )
 
@@ -105,11 +106,18 @@ class Dedup(Cut):
                     )
 
         # without merges, an arc runs backward in a line where it starts elsewhere than
-        # the part it replaces; a line of one arc keeps it forward
+        # the part it replaces; a whole closed arc needs its winding instead
         if not self.options.shared_coords and array_bk.size:
             array_bk = self._direct_arcs(
                 array_bk, array_bk_parts, first_of_part, data["linestrings"]
             )
+
+        # A whole shared ring can be rotated, so its endpoints alone cannot
+        # distinguish the two windings. Apply the sign after arc IDs are final.
+        if reversed_rings:
+            single = np.isnan(array_bk_parts[:, 1:]).all(axis=1)
+            reverse = single & np.isin(array_bk_parts[:, 0], reversed_rings)
+            array_bk[reverse, 0] = -array_bk[reverse, 0] - 1
 
         # prepare to return object
         del data["bookkeeping_linestrings"]
@@ -193,6 +201,8 @@ class Dedup(Cut):
             new array of bookkeeping linestrings
         numpy.ndarray
             bookkeeping array of shared arcs
+        list
+            indices of removed rings that run opposite to the kept arc
         """
         # guarantee that first column contain higher values than second column
         bk_dups.sort(axis=1)
@@ -201,6 +211,13 @@ class Dedup(Cut):
         # define arrays from which the indices can be kept and popped
         vals2keep = bk_dups[:, 0]
         vals2pop = bk_dups[:, 1]
+
+        reversed_rings = [
+            pop
+            for keep, pop in bk_dups
+            if np.array_equal(linestring_list[pop][0], linestring_list[pop][-1])
+            and is_ccw(linestring_list[pop]) != is_ccw(linestring_list[keep])
+        ]
 
         # remove duplicate linestrings (loop over indices backwards to avoid popping
         # subsequent indices)
@@ -230,7 +247,7 @@ class Dedup(Cut):
         u, c = np.unique(arr_new[~np.isnan(arr_new)], return_counts=True)
         arr_bk_sarcs = u[c > 1]
 
-        return arr_new, arr_bk_sarcs
+        return arr_new, arr_bk_sarcs, reversed_rings
 
     def _merge_contiguous_arcs(self, data, sliced_array_bk_ndp):
         """

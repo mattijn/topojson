@@ -59,6 +59,9 @@ def test_topology_polygon_filled_island_no_junctions(prequantize):
     topo_gdf = topo.to_gdf()
 
     assert len(topo.output["arcs"]) == 2
+    shell, island = topo.output["objects"]["data"]["geometries"]
+    # The island exterior and the hole use the same arc in opposite directions.
+    assert shell["arcs"][1] == [~island["arcs"][0][0]]
     for index in range(len(topo_gdf)):
         assert topo_gdf.geometry[index].equals(data["geometry"][index]), (
             f"{topo_gdf.geometry[index].wkt} != {data['geometry'][index]}"
